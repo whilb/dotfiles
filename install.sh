@@ -9,6 +9,7 @@ LOCAL_BIN="$HOME/.local/bin"
 INSTALL_BUILD_TOOLS=false
 INSTALL_BUILD_EXTRAS=false
 INSTALL_DOTFILES=false
+INSTALL_PACKAGES=false
 INSTALL_EXTRAS=false
 INSTALL_PACKAGES=false
 
@@ -70,6 +71,10 @@ if $INSTALL_PACKAGES; then
   # nvim
   install_ctags
   install_nvim
+fi
+
+if $INSTALL_EXTRAS; then
+        install_quality_of_life
 fi
 
 echo "[✔] All done."

@@ -1,6 +1,36 @@
 #!/usr/bin/env bash
 set -e
 
+install_quality_of_life() {
+  echo "[*] Installing things that are nice to have..."
+
+  case "$(uname -s)" in
+    Darwin)
+      brew install ripgrep
+      ;;
+
+    Linux)
+      if [ -f /etc/debian_version ]; then
+        sudo apt install -y ripgrep
+      elif [ -f /etc/arch-release ]; then
+        sudo pacman -Sy --noconfirm ripgrep
+      elif [ -f /etc/redhat-release ]; then
+        sudo dnf install -y ripgrep
+      else
+        echo "[!] Unsupported Linux distro"
+        exit 1
+      fi
+      ;;
+
+    *)
+      echo "[!] Unsupported platform: $(uname -s)"
+      exit 1
+      ;;
+  esac
+
+  echo "[✔] nice things installed."
+}
+
 install_ctags() {
   echo "[*] Installing ctags..."
 
