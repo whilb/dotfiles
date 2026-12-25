@@ -11,7 +11,7 @@ INSTALL_BUILD_EXTRAS=false
 INSTALL_DOTFILES=false
 INSTALL_PACKAGES=false
 INSTALL_EXTRAS=false
-INSTALL_PACKAGES=false
+INSTALL_GRAPHICAL=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -19,16 +19,18 @@ while [[ $# -gt 0 ]]; do
     --packages) INSTALL_PACKAGES=true ;;
     --extras)   INSTALL_EXTRAS=true ;;
     --build-tools) INSTALL_BUILD_TOOLS=true ;;
+    --graphical) INSTALL_GRAPHICAL=true ;;
     --build-extras) INSTALL_BUILD_EXTRAS=true ;;
-        --all)
-          INSTALL_DOTFILES=true
-          INSTALL_PACKAGES=true
-          INSTALL_BUILD_TOOLS=true
-          INSTALL_BUILD_EXTRAS=true
-          INSTALL_EXTRAS=true
-          ;;
+    --all)
+            INSTALL_DOTFILES=true
+            INSTALL_PACKAGES=true
+            INSTALL_BUILD_TOOLS=true
+            INSTALL_BUILD_EXTRAS=true
+            INSTALL_EXTRAS=true
+            INSTALL_GRAPHICAL=true
+            ;;
     --help|-h)
-      echo "Usage: ./install.sh [--dotfiles] [--packages] [--build-tools] [--build-extras] [--extras] [--all]"
+      echo "Usage: ./install.sh [--dotfiles] [--packages] [--build-tools] [--build-extras] [--extras] [--graphical] [--all] "
       exit 0
       ;;
     *)
@@ -75,6 +77,10 @@ fi
 
 if $INSTALL_EXTRAS; then
         install_quality_of_life
+fi
+
+if $INSTALL_GRAPHICAL; then
+        install_graphical
 fi
 
 echo "[✔] All done."

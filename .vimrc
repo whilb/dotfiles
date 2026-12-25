@@ -4,6 +4,7 @@ filetype off
 set encoding=utf-8
 set nocompatible         
 set nowrap
+set relativenumber
 let g:deoplete#enable_at_startup = 1
 
 """ VUNDLE CONFIGURATION 

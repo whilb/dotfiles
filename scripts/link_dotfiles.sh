@@ -37,13 +37,17 @@ link_dotfile() {
 
 
 link_dotfiles() {
-	link_dotfile .bashrc ~/.bashrc
-	link_dotfile .bash_aliases ~/.bash_aliases
-	link_dotfile .bash_profile ~/.bash_profile
+        link_dotfile .bashrc ~/.bashrc
+        link_dotfile .bash_aliases ~/.bash_aliases
+        link_dotfile .bash_profile ~/.bash_profile
 
-	link_dotfile .tmux.conf ~/.tmux.conf
-	link_dotfile .dircolors ~/.dircolors
+        link_dotfile .tmux.conf ~/.tmux.conf
+        link_dotfile .dircolors ~/.dircolors
 
-	mkdir -pv ~/.config/nvim
-	link_dotfile .vimrc ~/.config/nvim/init.vim
+        mkdir -pv ~/.config/nvim
+        link_dotfile .vimrc ~/.config/nvim/init.vim
+        link_dotfile .vimrc ~/.vimrc
+
+        mkdir -pv ~/.config/kitty
+        link_dotfile kitty.conf ~/.config/kitty/kitty.conf
 }

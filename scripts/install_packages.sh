@@ -1,21 +1,17 @@
 #!/usr/bin/env bash
 set -e
 
-install_quality_of_life() {
-  echo "[*] Installing things that are nice to have..."
+install_graphical() {
+  echo "[*] Installing graphical packages"
 
   case "$(uname -s)" in
-    Darwin)
-      brew install ripgrep
-      ;;
-
     Linux)
       if [ -f /etc/debian_version ]; then
-        sudo apt install -y ripgrep
+        sudo apt install -y kitty
       elif [ -f /etc/arch-release ]; then
-        sudo pacman -Sy --noconfirm ripgrep
+        sudo pacman -Sy --noconfirm kitty
       elif [ -f /etc/redhat-release ]; then
-        sudo dnf install -y ripgrep
+        sudo dnf install -y kitty
       else
         echo "[!] Unsupported Linux distro"
         exit 1
@@ -27,6 +23,54 @@ install_quality_of_life() {
       exit 1
       ;;
   esac
+
+  # TODO cross-platform
+  sudo update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/kitty 50
+  gsettings set org.gnome.desktop.default-applications.terminal exec '/usr/bin/kitty'
+
+  # Install brave
+  if command -v brave-browser >/dev/null; then
+    echo "[✔] brave-browser already installed at $(command -v brave-browser)"
+  else
+    curl -fsS https://dl.brave.com/install.sh | sh
+  fi
+}
+
+install_quality_of_life() {
+  echo "[*] Installing things that are nice to have..."
+
+  case "$(uname -s)" in
+    Darwin)
+      brew install ripgrep tmux
+      ;;
+
+    Linux)
+      if [ -f /etc/debian_version ]; then
+        sudo apt install -y ripgrep tmux minicom
+      elif [ -f /etc/arch-release ]; then
+        sudo pacman -Sy --noconfirm ripgrep tmux minicom
+      elif [ -f /etc/redhat-release ]; then
+        sudo dnf install -y ripgrep tmux minicom
+      else
+        echo "[!] Unsupported Linux distro"
+        exit 1
+      fi
+      ;;
+
+    *)
+      echo "[!] Unsupported platform: $(uname -s)"
+      exit 1
+      ;;
+  esac
+
+  if command -v tailscale >/dev/null; then
+    echo "[✔] tailscale already installed."
+  else
+    curl -fsSL https://tailscale.com/install.sh | sh
+  fi
+
+  # TPM TODO make idempotent
+  git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm
 
   echo "[✔] nice things installed."
 }
