@@ -1,0 +1,7 @@
+#!/bin/bash
+# ansible-playbook with the secrets unlocked once (one PIN, one touch). Copy next
+# to site.yml. Values are passed as environment variables, never written to disk.
+#   ./play site.yml --tags foo
+SECRETS=${SECRETS:-secrets/secrets.sops.yaml}
+cd "$(dirname "$0")" || exit 1
+exec sops exec-env "$SECRETS" "exec ansible-playbook$(printf ' %q' "$@")"

@@ -46,4 +46,11 @@ link_dotfiles() {
 
 	mkdir -pv ~/.config/nvim
 	link_dotfile .vimrc ~/.config/nvim/init.vim
+
+        # Claude Code skills
+        local skill
+        for skill in "$DOTFILES_DIR"/skills/*/; do
+          skill="$(basename "$skill")"
+          link_dotfile "skills/$skill" ~/.claude/skills/"$skill"
+        done
 }
