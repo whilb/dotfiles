@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+"""Route yubikey-touch-detector events to tmux and/or a desktop notification.
+
+The detector writes 5-byte messages to its socket: GPG_1/GPG_0, U2F_1/U2F_0,
+HMAC1/HMAC0 (1 = waiting for touch, 0 = done).
+
+- Always sets tmux global option @yubikey_touch to a short description of
+  what is asking (statusbar shows it).
+- Sends a desktop notification only if no tmux client's terminal has focus.
+
+Who is asking:
+- GPG/SSH: clients connected to gpg-agent's sockets (via `ss -xp`).
+- U2F/HMAC: processes holding the YubiKey's /dev/hidraw* open.
+Each client is walked up its parent chain to the command you actually ran
+(e.g. `git push` rather than `ssh`), plus the tmux pane it lives in.
+"""
+import glob
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+RUNDIR = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+SOCK = os.path.join(RUNDIR, "yubikey-touch-detector.socket")
+
+# Processes that are plumbing, never "the requester".
+IGNORE = {"gpg-agent", "scdaemon", "yubikey-touch-d", "dirmngr", "keyboxd",
+          "python3", "ss"}
+# Walking up the parent chain stops below these.
+STOP = {"systemd", "init", "tmux: server", "sshd", "login", "kitty",
+        "gnome-terminal-", "gnome-shell", "alacritty", "foot", "wezterm-gui",
+        "konsole", "xterm", "ptyxis", "ptyxis-agent", "code", "cursor"}
+SHELLS = {"bash", "zsh", "fish", "sh", "dash"}
+
+pending = set()
+notif_id = None
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+def run(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+# ---------- process introspection ----------
+
+def comm(pid):
+    try:
+        with open(f"/proc/{pid}/comm") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def ppid(pid):
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return int(f.read().rsplit(")", 1)[1].split()[1])
+    except (OSError, IndexError, ValueError):
+        return 0
+
+
+def cmdline(pid, maxlen=60):
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            argv = [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
+    except OSError:
+        return comm(pid)
+    if not argv:
+        return comm(pid)
+    argv[0] = os.path.basename(argv[0])
+    s = " ".join(argv)
+    return s if len(s) <= maxlen else s[: maxlen - 1] + "…"
+
+
+def gpg_agent_clients():
+    """PIDs connected to any gpg-agent socket."""
+    r = run("ss", "-xpnH")
+    if not r:
+        return set()
+    peers, owners = set(), {}
+    for line in r.stdout.splitlines():
+        f = line.split()
+        if len(f) < 8:
+            continue
+        local, linode, pinode = f[4], f[5], f[7]
+        if "/gnupg/S.gpg-agent" in local:
+            peers.add(pinode)
+        for pid in re.findall(r"pid=(\d+)", line):
+            owners.setdefault(linode, set()).add(int(pid))
+    pids = set()
+    for ino in peers:
+        pids |= owners.get(ino, set())
+    return pids
+
+
+def hidraw_clients():
+    """PIDs holding a YubiKey hidraw device open."""
+    devs = set()
+    for ue in glob.glob("/sys/class/hidraw/hidraw*/device/uevent"):
+        try:
+            if ":00001050:" in open(ue).read():  # Yubico vendor id
+                devs.add("/dev/" + ue.split("/")[4])
+        except OSError:
+            pass
+    pids = set()
+    for fd in glob.glob("/proc/[0-9]*/fd/*"):
+        try:
+            if os.readlink(fd) in devs:
+                pids.add(int(fd.split("/")[2]))
+        except OSError:
+            pass
+    return pids
+
+
+def tmux_panes():
+    """pane_pid -> {id, win, where} for every tmux pane."""
+    r = run("tmux", "list-panes", "-a", "-F",
+            "#{pane_pid}\t#{pane_id}\t#{window_id}\t#{session_name}:#{window_index}")
+    panes = {}
+    if r and r.returncode == 0:
+        for line in r.stdout.splitlines():
+            f = line.split("\t")
+            if len(f) == 4 and f[0].isdigit():
+                panes[int(f[0])] = {"id": f[1], "win": f[2], "where": f[3]}
+    return panes
+
+
+def describe(pid, panes):
+    """Return (label, pane_or_None, in_kitty) for a requesting process."""
+    chain = [pid]
+    pane = None
+    stop = ""
+    p = pid
+    while True:
+        parent = ppid(p)
+        if parent <= 1:
+            break
+        if parent in panes:
+            pane = panes[parent]
+            break
+        pc = comm(parent)
+        if pc in STOP:
+            stop = pc
+            break
+        # interactive shell = a shell whose parent is a terminal/tmux/etc.
+        gp = ppid(parent)
+        if pc in SHELLS and (comm(gp) in STOP or gp in panes or gp <= 1):
+            pane = panes.get(gp)
+            stop = comm(gp)
+            break
+        chain.append(parent)
+        p = parent
+    top = chain[-1]
+    label = cmdline(top)
+    if top != pid:
+        label += f" → {comm(pid)}"
+    return label, pane, bool(pane) or stop == "kitty"
+
+
+def requesters(kinds):
+    pids = set()
+    if kinds & {"GPG"}:
+        pids |= gpg_agent_clients()
+    if kinds & {"U2F", "HMAC"}:
+        pids |= hidraw_clients()
+    pids = {p for p in pids if p != os.getpid() and comm(p) not in IGNORE}
+    panes = tmux_panes()
+    out = []
+    for p in sorted(pids):
+        d = describe(p, panes)
+        if d not in out:
+            out.append(d)
+    return out
+
+
+# ---------- tmux ----------
+
+def tmux_clients():
+    """[(session_name, flags_set)] for attached clients."""
+    r = run("tmux", "list-clients", "-F", "#{client_session}\t#{client_flags}")
+    if not r or r.returncode != 0:
+        return []
+    out = []
+    for line in r.stdout.splitlines():
+        sess, _, flags = line.partition("\t")
+        out.append((sess, set(flags.split(","))))
+    return out
+
+
+def tmux_focused():
+    """True if some tmux client's terminal window has focus (needs focus-events)."""
+    return any("focused" in fl for _, fl in tmux_clients())
+
+
+def looking_at(pane):
+    """True if pane is the active pane of the current window in a focused client."""
+    r = run("tmux", "display", "-p", "-t", pane["id"],
+            "#{pane_active}#{window_active}")
+    if not r or r.stdout.strip() != "11":
+        return False
+    sess = pane["where"].rsplit(":", 1)[0]
+    return any(s == sess and "focused" in fl for s, fl in tmux_clients())
+
+
+highlighted = []  # (scope_flag, target, option) to unset when done
+
+HL_WINDOW = "bg=red,fg=white,bold"
+HL_PANE = "bg=#3a0d0d"
+
+
+def tmux_highlight(panes):
+    tmux_unhighlight()
+    for pane in panes:
+        if looking_at(pane):
+            continue
+        for opt in ("window-status-style", "window-status-current-style"):
+            run("tmux", "set", "-w", "-t", pane["win"], opt, HL_WINDOW)
+            highlighted.append(("-w", pane["win"], opt))
+        for opt in ("window-style", "window-active-style"):
+            run("tmux", "set", "-p", "-t", pane["id"], opt, HL_PANE)
+            highlighted.append(("-p", pane["id"], opt))
+
+
+def tmux_unhighlight():
+    while highlighted:
+        scope, target, opt = highlighted.pop()
+        run("tmux", "set", scope, "-u", "-t", target, opt)
+
+
+def tmux_jump(pane_id):
+    """Switch the most recently used tmux client to pane_id."""
+    run("tmux", "switch-client", "-t", pane_id)
+    run("tmux", "select-window", "-t", pane_id)
+    run("tmux", "select-pane", "-t", pane_id)
+
+
+def tmux_set(value, pane_id=""):
+    # '#' would be interpreted by tmux's format parser; double it.
+    run("tmux", "set", "-g", "@yubikey_touch", value.replace("#", "##"))
+    run("tmux", "set", "-g", "@yubikey_touch_pane", pane_id)
+    run("tmux", "refresh-client", "-S")
+
+
+# ---------- desktop notification ----------
+
+notif_proc = None
+lock = threading.Lock()
+
+
+def notify(summary, body, pane_id, in_kitty):
+    """Show a notification; clicking it jumps tmux to pane_id and, via the
+    desktop-entry hint, makes gnome-shell raise kitty."""
+    global notif_proc, notif_id
+    close_notification()
+    cmd = ["notify-send", "-p", "-w", "-u", "critical", "-a", "YubiKey",
+           "-i", "dialog-password", "-A", "default=Go to window"]
+    if in_kitty:
+        cmd += ["-h", "string:desktop-entry:kitty"]
+    try:
+        proc = subprocess.Popen(cmd + [summary, body], stdout=subprocess.PIPE,
+                                text=True)
+    except OSError as e:
+        log(f"notify-send: {e}")
+        return
+    notif_proc = proc
+
+    def watch():
+        global notif_id
+        for line in proc.stdout:
+            line = line.strip()
+            if line.isdigit():
+                with lock:
+                    if notif_proc is proc:
+                        notif_id = int(line)
+            elif line == "default":
+                log(f"notification clicked, jumping to {pane_id or '-'}")
+                if pane_id:
+                    tmux_jump(pane_id)
+        proc.wait()
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def close_notification():
+    global notif_id, notif_proc
+    # give the watcher a moment to read the id if we raced it
+    for _ in range(10):
+        with lock:
+            nid = notif_id
+        if nid or notif_proc is None or notif_proc.poll() is not None:
+            break
+        time.sleep(0.05)
+    if nid:
+        run("gdbus", "call", "--session",
+            "--dest", "org.freedesktop.Notifications",
+            "--object-path", "/org/freedesktop/Notifications",
+            "--method", "org.freedesktop.Notifications.CloseNotification",
+            str(nid))
+    with lock:
+        notif_id = None
+        notif_proc = None
+
+
+# ---------- main loop ----------
+
+def show():
+    kinds = "/".join(sorted(pending))
+    reqs = requesters(pending)
+    log(f"touch pending: {kinds} requesters={[(l, p and p['where']) for l, p, _ in reqs]}")
+    short = "; ".join(f"{l} [{p['where']}]" if p else l for l, p, _ in reqs) or kinds
+    panes = [p for _, p, _ in reqs if p]
+    first_pane = panes[0]["id"] if panes else ""
+    tmux_set(short, first_pane)
+    tmux_highlight(panes)
+    if notif_proc or not tmux_focused():
+        body = "\n".join(f"{l}  (tmux {p['where']})" if p else l
+                         for l, p, _ in reqs) or kinds
+        notify(f"Touch YubiKey ({kinds})", body, first_pane,
+               any(k for _, _, k in reqs))
+
+
+def clear():
+    tmux_set("")
+    tmux_unhighlight()
+    close_notification()
+
+
+def handle(msg):
+    log(f"event {msg!r}")
+    # "GPG_1", "U2F_0", "HMAC1": 4-char kind (maybe "_"-padded) + state digit
+    kind, state = msg[:4].rstrip("_"), msg[4:5]
+    if state == "1":
+        pending.add(kind)
+        show()
+    elif state == "0":
+        pending.discard(kind)
+        if pending:
+            show()
+        else:
+            clear()
+
+
+def reset():
+    pending.clear()
+    clear()
+
+
+def main():
+    while True:
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.connect(SOCK)
+                log(f"connected to {SOCK}")
+                buf = b""
+                while True:
+                    chunk = s.recv(64)
+                    if not chunk:
+                        break
+                    buf += chunk
+                    while len(buf) >= 5:
+                        handle(buf[:5].decode(errors="replace"))
+                        buf = buf[5:]
+        except OSError as e:
+            log(f"socket: {e}")
+        reset()
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()

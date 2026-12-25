@@ -128,7 +128,6 @@ fi
 [ -f ~/.fzf.bash ] && source ~/.fzf.bash
 . "$HOME/.cargo/env"
 
-env WINEPREFIX=/path wineserver -k
 export PATH=$PATH:/home/$USER/.local/bin
 
 export GOPATH=$HOME/go
@@ -140,4 +139,14 @@ export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm
 [ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion
 
-# export SSH_AUTH_SOCK=/run/user/1000/gnupg/S.gpg-agent.ssh 
+if [ -f ~/.use-gpg-agent ]; then
+        export SSH_AUTH_SOCK=/run/user/1000/gnupg/S.gpg-agent.ssh 
+fi
+export PATH="$HOME/.local/share/swiftly/bin:$PATH"
+
+# opencode
+export PATH=/home/will/.opencode/bin:$PATH
+export KUBECONFIG=$HOME/.kube/local-cluster.yaml
+
+# OpenSSH 10.6 (built from source) ahead of Ubuntu 9.6, for ML-KEM
+export PATH="$HOME/.local/openssh/bin:$PATH"

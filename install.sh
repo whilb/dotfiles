@@ -12,6 +12,7 @@ INSTALL_DOTFILES=false
 INSTALL_PACKAGES=false
 INSTALL_EXTRAS=false
 INSTALL_GRAPHICAL=false
+INSTALL_YUBIKEY=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -20,6 +21,7 @@ while [[ $# -gt 0 ]]; do
     --extras)   INSTALL_EXTRAS=true ;;
     --build-tools) INSTALL_BUILD_TOOLS=true ;;
     --graphical) INSTALL_GRAPHICAL=true ;;
+    --yubikey) INSTALL_YUBIKEY=true ;;
     --build-extras) INSTALL_BUILD_EXTRAS=true ;;
     --all)
             INSTALL_DOTFILES=true
@@ -28,9 +30,10 @@ while [[ $# -gt 0 ]]; do
             INSTALL_BUILD_EXTRAS=true
             INSTALL_EXTRAS=true
             INSTALL_GRAPHICAL=true
+            INSTALL_YUBIKEY=true
             ;;
     --help|-h)
-      echo "Usage: ./install.sh [--dotfiles] [--packages] [--build-tools] [--build-extras] [--extras] [--graphical] [--all] "
+      echo "Usage: ./install.sh [--dotfiles] [--packages] [--build-tools] [--build-extras] [--extras] [--graphical] [--yubikey] [--all] "
       exit 0
       ;;
     *)
@@ -45,6 +48,7 @@ done
 source "$DOTFILES_DIR/scripts/link_dotfiles.sh"
 source "$DOTFILES_DIR/scripts/install_build_essentials.sh"
 source "$DOTFILES_DIR/scripts/install_packages.sh"
+source "$DOTFILES_DIR/scripts/install_yubikey.sh"
 
 
 # --- RUN ---
@@ -81,6 +85,10 @@ fi
 
 if $INSTALL_GRAPHICAL; then
         install_graphical
+fi
+
+if $INSTALL_YUBIKEY; then
+        install_yubikey_touch
 fi
 
 echo "[✔] All done."

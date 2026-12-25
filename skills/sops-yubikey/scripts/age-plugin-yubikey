@@ -1,0 +1,109 @@
+#!/usr/bin/python3 -I
+"""age-plugin-yubikey, but PIN prompts go to pinentry instead of the terminal.
+
+SOPS and age only prompt on /dev/tty, so decryption fails without one (Ansible).
+This sits between them and the real plugin, answers request-secret itself, and
+passes everything else through. The PIN is never stored or logged.
+Also reached as age-plugin-tagpq (symlink), the name used when encrypting.
+"""
+import base64, os, subprocess, sys, threading, urllib.parse
+
+REAL = os.environ.get("AGE_YUBIKEY_REAL") or os.path.expanduser("~/.local/libexec/age-plugin-yubikey")
+PINENTRY = os.environ.get("AGE_YUBIKEY_PINENTRY") or "pinentry"
+CANCELLED = 99  # GPG_ERR_CANCELED, low 16 bits
+
+if "--age-plugin=identity-v1" not in sys.argv[1:]:
+    os.execv(REAL, sys.argv)
+
+
+def ask(message):
+    """Return the PIN, None if cancelled. Raises if no prompt could be shown."""
+    p = subprocess.Popen([PINENTRY], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def cmd(line=None):
+        if line is not None:
+            p.stdin.write(line.encode() + b"\n")
+            p.stdin.flush()
+        data = b""
+        while True:
+            r = p.stdout.readline().rstrip(b"\n")
+            if r.startswith(b"D "):
+                data += r[2:]
+            elif r.startswith(b"OK"):
+                return urllib.parse.unquote_to_bytes(data)
+            elif r.startswith(b"ERR"):
+                if int(r.split()[1]) & 0xFFFF == CANCELLED:
+                    return None
+                raise RuntimeError("pinentry failed")
+            elif not r:
+                raise RuntimeError("pinentry exited")
+
+    try:
+        cmd()
+        cmd("SETTIMEOUT 60")
+        cmd("SETTITLE YubiKey PIV PIN")
+        cmd("SETDESC " + urllib.parse.quote(message + "\n\nThen touch the key when it blinks.", safe=" "))
+        cmd("SETPROMPT Unlock secrets (PIV PIN)")
+        return cmd("GETPIN")
+    finally:
+        p.stdin.close()
+        p.wait()
+
+
+def stanza(stream):
+    """Read one stanza: the header line, then base64 lines up to one under 64 chars."""
+    head = stream.readline()
+    if not head:
+        return None, b"", b""
+    raw, body = head, b""
+    while True:
+        line = stream.readline()
+        raw += line
+        body += line.rstrip(b"\n")
+        if len(line.rstrip(b"\n")) < 64:
+            return head.split(), raw, base64.b64decode(body + b"=" * (-len(body) % 4))
+
+
+def encode(tag, body=b""):
+    b = base64.b64encode(body).rstrip(b"=")
+    lines = [b[i:i + 64] for i in range(0, len(b), 64)]
+    if not lines or len(lines[-1]) == 64:
+        lines.append(b"")
+    return b"-> " + tag + b"\n" + b"\n".join(lines) + b"\n"
+
+
+# After decrypting, the plugin pokes the agent at SSH_AUTH_SOCK. That is meant for
+# yubikey-agent; gpg-agent reacts by grabbing the card, which forgets the PIV PIN.
+env = {k: v for k, v in os.environ.items() if k != "SSH_AUTH_SOCK"}
+plugin = subprocess.Popen([REAL] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+
+
+def to_plugin():
+    try:
+        while chunk := os.read(0, 65536):
+            plugin.stdin.write(chunk)
+            plugin.stdin.flush()
+        plugin.stdin.close()
+    except (OSError, ValueError):
+        pass
+
+
+threading.Thread(target=to_plugin, daemon=True).start()
+while True:
+    head, raw, body = stanza(plugin.stdout)
+    if head is None:
+        break
+    if head[1:2] == [b"request-secret"]:
+        # The client is silent until we forward something, so writing here cannot
+        # interleave with to_plugin().
+        try:
+            pin = ask(body.decode(errors="replace"))
+        except (OSError, RuntimeError):
+            pass  # no usable prompt: let the client try the terminal
+        else:
+            plugin.stdin.write(encode(b"fail") if pin is None else encode(b"ok", pin))
+            plugin.stdin.flush()
+            continue
+    sys.stdout.buffer.write(raw)
+    sys.stdout.buffer.flush()
+sys.exit(plugin.wait())

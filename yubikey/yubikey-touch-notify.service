@@ -1,0 +1,13 @@
+[Unit]
+Description=Route YubiKey touch requests to tmux statusbar / desktop notification
+Wants=yubikey-touch-detector.service
+After=yubikey-touch-detector.service graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/yubikey-touch-notify
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

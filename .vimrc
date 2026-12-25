@@ -46,7 +46,7 @@ Plugin 'vim-python/python-syntax' "fstring
 Plugin 'SkyLeach/pudb.vim'
 Plugin 'Vimjas/vim-python-pep8-indent'
 Plugin 'jupyter-vim/jupyter-vim'
-Plugin 'github/copilot.vim'
+" Plugin 'github/copilot.vim'
 
 "Solidity development
 Plugin 'tomlion/vim-solidity'

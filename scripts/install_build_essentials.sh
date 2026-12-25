@@ -1,6 +1,40 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+install_swift() {
+        if command -v swift >/dev/null 2>&1; then
+                echo "[✔] Swift is already installed at $(command -v swift)"
+                return
+        fi
+
+        case "$(uname -s)" in
+                Darwin)
+                        echo "No swift here~"
+                        # echo "[*] Installing Swift programming language..."
+                        # echo "[✔] Swift installed."
+                        ;;
+                Linux)
+                        echo "[*] Installing Swift programming language..."
+                        curl -O https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz && \
+                                tar zxf swiftly-$(uname -m).tar.gz && \
+                                ./swiftly init --quiet-shell-followup && \
+                                . "${SWIFTLY_HOME_DIR:-$HOME/.local/share/swiftly}/env.sh" && \
+                                hash -r
+                        # if ubuntu/debian
+                        if [ -f /etc/debian_version ]; then
+                                sudo apt-get -y install gnupg2 libcurl4-openssl-dev
+                        fi
+                        # add swift to path but only if not already present
+                        grep -qxF 'export PATH="$HOME/.local/share/swiftly/bin:$PATH"' ~/.bashrc || echo 'export PATH="$HOME/.local/share/swiftly/bin:$PATH"' >> ~/.bashrc
+                        ;;
+                *)
+                        echo "[!] Unsupported platform: $(uname -s)"
+                        exit 1
+                        ;;
+        esac
+}
+
+
 install_golang() {
         echo "[*] Installing Go programming language..."
         if command -v go >/dev/null 2>&1; then
@@ -43,7 +77,7 @@ install_build_essentials() {
     Linux)
       if [ -f /etc/debian_version ]; then
         sudo apt update
-        sudo apt install -y build-essential pkg-config libssl-dev curl cmake perl python3 python3-pip python3-flake8 git
+        sudo apt install -y build-essential pkg-config libssl-dev curl cmake perl python3 python3-pip python3-flake8 git gcc-arm-none-eabi
       elif [ -f /etc/arch-release ]; then
         sudo pacman -Sy --noconfirm base-devel pkgconf openssl cmake perl python3 python3-pip python3-flake8 git
       elif [ -f /etc/redhat-release ]; then
@@ -73,6 +107,7 @@ install_build_essentials() {
   esac
 
   install_golang
+  install_swift
   git config --global core.editor "nvim"
 
   echo "[✔] Build tools installed."

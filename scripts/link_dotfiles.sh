@@ -50,4 +50,11 @@ link_dotfiles() {
 
         mkdir -pv ~/.config/kitty
         link_dotfile kitty.conf ~/.config/kitty/kitty.conf
+
+        # Claude Code skills
+        local skill
+        for skill in "$DOTFILES_DIR"/skills/*/; do
+          skill="$(basename "$skill")"
+          link_dotfile "skills/$skill" ~/.claude/skills/"$skill"
+        done
 }
