@@ -50,6 +50,7 @@ link_dotfiles() {
 
         mkdir -pv ~/.config/kitty
         link_dotfile kitty.conf ~/.config/kitty/kitty.conf
+        link_dotfile black ~/.config/black
 
         # Claude Code skills
         local skill
