@@ -2,9 +2,11 @@
 set -e
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PRIVATE_DOTFILES="${PRIVATE_DOTFILES:-$HOME/work/ansible/dotfiles}"
 
 link_dotfile() {
-  local src="$DOTFILES_DIR/$1"
+  local src="$1"
+  [[ "$src" = /* ]] || src="$DOTFILES_DIR/$src"
   local dest="$2"
 
   # Resolve absolute path of source
@@ -58,4 +60,9 @@ link_dotfiles() {
           skill="$(basename "$skill")"
           link_dotfile "skills/$skill" ~/.claude/skills/"$skill"
         done
+
+        # private extras, skipped when that repo isn't here
+        if [ -f "$PRIVATE_DOTFILES/link.sh" ]; then
+          source "$PRIVATE_DOTFILES/link.sh"
+        fi
 }
